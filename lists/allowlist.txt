@@ -1,0 +1,2 @@
+# Manual allowlist — domains (and their subdomains) listed here are NEVER blocked.
+# One domain per line, or run: bun run src/cli.ts allow <domain>

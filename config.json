@@ -1,0 +1,15 @@
+{
+  "host": "0.0.0.0",
+  "port": 53,
+  "upstreams": [
+    "https://1.1.1.1/dns-query",
+    "https://9.9.9.9/dns-query"
+  ],
+  "upstreamTimeoutMs": 3000,
+  "cacheMaxEntries": 10000,
+  "blockMode": "zero",
+  "blockTtl": 60,
+  "refreshIntervalHours": 24,
+  "logLevel": "blocked",
+  "listsDir": "./lists"
+}

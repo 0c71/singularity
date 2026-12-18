@@ -1,0 +1,2 @@
+# Manual blocklist — extra domains (and their subdomains) to block.
+# One domain per line, or run: bun run src/cli.ts block <domain>

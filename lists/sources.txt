@@ -1,0 +1,16 @@
+# Remote blocklist URLs — one per line (lines starting with # are ignored).
+# Run `bun run update` (or let singularity auto-refresh every 24h) to sync into lists/remote/.
+# Supported formats: plain domains, hosts (0.0.0.0 domain), AdBlock DNS (||domain^).
+
+# HaGeZi Multi PRO — high coverage, very low false positives (recommended default)
+https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/pro.txt
+
+# Other popular curated lists (uncomment to enable):
+# OISD Big (set-and-forget home router list):
+# https://big.oisd.nl/domainswild2
+#
+# StevenBlack Unified Hosts (adware + malware):
+# https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+#
+# AdGuard DNS Filter (mobile & in-app trackers):
+# https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
