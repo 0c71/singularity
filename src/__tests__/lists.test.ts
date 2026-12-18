@@ -73,14 +73,23 @@ ads.example.com # inline comment
       writeFileSync(join(dir, "local", "custom.hosts"), "0.0.0.0 tracker.local.test\n");
       writeFileSync(join(dir, "blocklist.txt"), "manual.block.test\n");
       writeFileSync(join(dir, "allowlist.txt"), "ok.ads.remote.test\n");
+      writeFileSync(
+        join(dir, "rewrites.txt"),
+        "pi.home 192.168.1.31\n*.lab.home 192.168.1.50\n",
+      );
 
       const engine = new BlocklistEngine();
       const stats = engine.loadFromDirectory(dir, { trackSources: true });
       expect(stats).toMatchObject({
         blockedCount: 3,
         allowedCount: 1,
-        filesLoaded: 4,
+        rewritesCount: 2,
+        filesLoaded: 5,
       });
+      expect(engine.resolveRewrite("pi.home")).toEqual(["192.168.1.31"]);
+      expect(engine.resolveRewrite("app.lab.home")).toEqual(["192.168.1.50"]);
+      expect(engine.resolveRewrite("a.b.lab.home")).toEqual(["192.168.1.50"]);
+      expect(engine.resolveRewrite("lab.home")).toBeNull();
       expect(engine.check("sub.ads.remote.test")).toMatchObject({
         blocked: true,
         matched: "ads.remote.test",

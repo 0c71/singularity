@@ -13,10 +13,14 @@ along.
 - **Drop-in blocklists**: auto-sync remote lists from `lists/sources.txt` or
   drop any `.txt`, `.hosts`, or AdBlock DNS file into `lists/local/` — hot-reloads
   without restarting
+- **CNAME cloaking protection**: unwraps upstream `CNAME` chains and blocks
+  first-party-cloaked trackers automatically
+- **Wildcard local DNS**: drop `pi.home 192.168.1.31` or `*.lab.home 192.168.1.31`
+  into `lists/rewrites.txt`
 - **Encrypted by default**: forwards allowed queries over DNS-over-HTTPS (DoH)
   with IP-literal upstreams, or plain UDP if you prefer
-- **Fast**: in-memory `Set` subdomain matcher and bounded LRU TTL cache; runs
-  comfortably on a Raspberry Pi or any Linux box
+- **CLI-only live stats**: run `singularity top` for live block rate, cache hits,
+  top blocked domains, and top clients over a local Unix socket — zero web server
 
 ## Contents
 
@@ -70,6 +74,7 @@ lists/
 ├── sources.txt     # Remote blocklist URLs (auto-synced every 24h)
 ├── allowlist.txt   # Never blocked (always wins over blocklists)
 ├── blocklist.txt   # Extra manual domains to block
+├── rewrites.txt    # Local DNS rewrites (exact or wildcard *.domain)
 ├── local/          # Drop any .txt, .list, .hosts, or .domains file here
 └── remote/         # Auto-managed cache of downloaded lists (ETag-aware)
 ```
@@ -108,8 +113,9 @@ commented examples for other popular archives:
 | Command                       | What it does                                     |
 | ----------------------------- | ------------------------------------------------ |
 | `singularity start`           | Start the UDP/TCP DNS server                     |
+| `singularity top [--once]`    | Live terminal stats (block %, top domains/clients) |
 | `singularity update`          | Download/refresh remote lists from `sources.txt` |
-| `singularity test <domain>`   | Check if a domain is blocked and which list hit  |
+| `singularity test <domain>`   | Check if a domain is blocked, allowed, or rewritten |
 | `singularity allow <domain>`  | Append a domain to `lists/allowlist.txt`         |
 | `singularity block <domain>`  | Append a domain to `lists/blocklist.txt`         |
 

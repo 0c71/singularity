@@ -201,4 +201,84 @@ describe("DNS server (isolated loopback)", () => {
       mockDoH.stop(true);
     }
   });
+
+  test("unwraps CNAME cloaking and blocks cloaked trackers", async () => {
+    const cnameUpstream = await Bun.udpSocket({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data(sock, buf, port, address) {
+          const req = dnsPacket.decode(Buffer.from(buf));
+          const q = req.questions?.[0]!;
+          const reply = dnsPacket.encode({
+            type: "response",
+            id: req.id ?? 0,
+            flags: dnsPacket.RECURSION_AVAILABLE | dnsPacket.RECURSION_DESIRED,
+            questions: req.questions ?? [],
+            answers: [
+              { type: "CNAME", class: "IN", name: q.name, ttl: 60, data: "shop.tracker.test" },
+              { type: "A", class: "IN", name: "shop.tracker.test", ttl: 60, data: "9.9.9.9" },
+            ],
+          });
+          sock.send(reply, port, address);
+        },
+      },
+    });
+
+    const matcher = new BlocklistEngine();
+    matcher.loadEntries({ blocked: ["tracker.test"] });
+    const srv = await createDnsServer(
+      {
+        ...DEFAULT_CONFIG,
+        host: "127.0.0.1",
+        port: 0,
+        upstreams: [`udp://127.0.0.1:${cnameUpstream.port}`],
+        logLevel: "quiet",
+      },
+      matcher,
+    );
+
+    try {
+      const res = await queryUdp(srv.udpPort, makeQuery("metrics.shop.com", "A", 0x6001));
+      expect(res.answers?.[0]).toMatchObject({ type: "A", data: "0.0.0.0" });
+      const snap = srv.getSnapshot();
+      expect(snap.cnameBlocked).toBe(1);
+      expect(snap.topBlocked[0]).toEqual(["metrics.shop.com", 1]);
+    } finally {
+      srv.stop();
+      cnameUpstream.close();
+    }
+  });
+
+  test("serves exact and wildcard local DNS rewrites", async () => {
+    const matcher = new BlocklistEngine();
+    matcher.loadEntries({
+      rewrites: {
+        "pi.home": "192.168.1.31",
+        "*.lab.home": "192.168.1.50",
+      },
+    });
+    const srv = await createDnsServer(
+      {
+        ...DEFAULT_CONFIG,
+        host: "127.0.0.1",
+        port: 0,
+        upstreams: [`udp://127.0.0.1:${mockUpstream.port}`],
+        logLevel: "quiet",
+      },
+      matcher,
+    );
+
+    try {
+      const exact = await queryUdp(srv.udpPort, makeQuery("pi.home", "A", 0x7001));
+      expect(exact.answers?.[0]).toMatchObject({ type: "A", data: "192.168.1.31" });
+
+      const wild = await queryUdp(srv.udpPort, makeQuery("grafana.lab.home", "A", 0x7002));
+      expect(wild.answers?.[0]).toMatchObject({ type: "A", data: "192.168.1.50" });
+
+      expect(srv.getSnapshot().rewritten).toBe(2);
+    } finally {
+      srv.stop();
+    }
+  });
 });

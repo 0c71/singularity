@@ -1,0 +1,3 @@
+# Local DNS rewrites — exact or wildcard (*.domain), one per line:
+# pi.home 192.168.1.31
+# *.lab.home 192.168.1.31

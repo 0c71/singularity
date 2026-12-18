@@ -45,6 +45,7 @@ export interface MatchResult {
 export interface LoadStats {
   blockedCount: number;
   allowedCount: number;
+  rewritesCount: number;
   filesLoaded: number;
   durationMs: number;
 }
@@ -135,8 +136,18 @@ function findMatchingSuffix(domain: string, set: Set<string>): string | null {
 export class BlocklistEngine {
   private blocked = new Set<string>();
   private allowed = new Set<string>();
+  private rewritesExact = new Map<string, string[]>();
+  private rewritesWild = new Map<string, string[]>();
   private blockedSources: Map<string, string> | null = null;
   private allowedSources: Map<string, string> | null = null;
+
+  public get counts() {
+    return {
+      blocked: this.blocked.size,
+      allowed: this.allowed.size,
+      rewrites: this.rewritesExact.size + this.rewritesWild.size,
+    };
+  }
 
   public loadFromDirectory(
     listsDir: string,
@@ -145,6 +156,8 @@ export class BlocklistEngine {
     const start = performance.now();
     const nextBlocked = new Set<string>();
     const nextAllowed = new Set<string>();
+    const nextExact = new Map<string, string[]>();
+    const nextWild = new Map<string, string[]>();
     const track = options.trackSources ?? false;
     const nextBlockedSrc = track ? new Map<string, string>() : null;
     const nextAllowedSrc = track ? new Map<string, string>() : null;
@@ -184,25 +197,78 @@ export class BlocklistEngine {
     ingestFile(join(listsDir, "blocklist.txt"), "blocklist.txt", "block");
     ingestFile(join(listsDir, "allowlist.txt"), "allowlist.txt", "allow");
 
+    // Local DNS rewrites: `pi.home 192.168.1.31` or `*.lab.home 192.168.1.31`
+    const rewritesPath = join(listsDir, "rewrites.txt");
+    if (existsSync(rewritesPath)) {
+      for (const rawLine of readFileSync(rewritesPath, "utf8").split(/\r?\n/)) {
+        const line = rawLine.split("#")[0]?.trim() ?? "";
+        if (!line) continue;
+        const [rawPattern, ip] = line.split(/\s+/);
+        if (!rawPattern || !ip || (!IPV4_RE.test(ip) && !ip.includes(":"))) {
+          continue;
+        }
+        const isWild = rawPattern.startsWith("*.");
+        const domain = normalizeDomain(isWild ? rawPattern.slice(2) : rawPattern);
+        if (!isValidDomain(domain)) continue;
+        const target = isWild ? nextWild : nextExact;
+        const list = target.get(domain) ?? [];
+        if (!list.includes(ip)) list.push(ip);
+        target.set(domain, list);
+      }
+      filesLoaded++;
+    }
+
     // Atomic swap so live DNS queries never observe partial state
     this.blocked = nextBlocked;
     this.allowed = nextAllowed;
+    this.rewritesExact = nextExact;
+    this.rewritesWild = nextWild;
     this.blockedSources = nextBlockedSrc;
     this.allowedSources = nextAllowedSrc;
 
     return {
       blockedCount: nextBlocked.size,
       allowedCount: nextAllowed.size,
+      rewritesCount: nextExact.size + nextWild.size,
       filesLoaded,
       durationMs: Math.round(performance.now() - start),
     };
   }
 
-  public loadEntries(entries: { blocked?: string[]; allowed?: string[] }): void {
+  public loadEntries(entries: {
+    blocked?: string[];
+    allowed?: string[];
+    rewrites?: Record<string, string | string[]>;
+  }): void {
     this.blocked = new Set((entries.blocked ?? []).map(normalizeDomain));
     this.allowed = new Set((entries.allowed ?? []).map(normalizeDomain));
+    this.rewritesExact = new Map();
+    this.rewritesWild = new Map();
+    for (const [pattern, ips] of Object.entries(entries.rewrites ?? {})) {
+      const isWild = pattern.startsWith("*.");
+      const domain = normalizeDomain(isWild ? pattern.slice(2) : pattern);
+      const list = Array.isArray(ips) ? ips : [ips];
+      (isWild ? this.rewritesWild : this.rewritesExact).set(domain, list);
+    }
     this.blockedSources = null;
     this.allowedSources = null;
+  }
+
+  public resolveRewrite(rawDomain: string): string[] | null {
+    const domain = normalizeDomain(rawDomain);
+    if (!domain) return null;
+    const exact = this.rewritesExact.get(domain);
+    if (exact) return exact;
+
+    // Walk parent labels for wildcard matches (*.lab.home -> matches app.lab.home)
+    let dot = domain.indexOf(".");
+    while (dot !== -1) {
+      const parent = domain.slice(dot + 1);
+      const wild = this.rewritesWild.get(parent);
+      if (wild) return wild;
+      dot = domain.indexOf(".", dot + 1);
+    }
+    return null;
   }
 
   public check(rawDomain: string): MatchResult {

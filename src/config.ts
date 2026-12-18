@@ -16,6 +16,7 @@ export interface Config {
   refreshIntervalHours: number;
   logLevel: LogLevel;
   listsDir: string;
+  statsSocket: string;
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -29,6 +30,7 @@ export const DEFAULT_CONFIG: Config = {
   refreshIntervalHours: 24,
   logLevel: "blocked",
   listsDir: "./lists",
+  statsSocket: process.platform === "win32" ? "" : "/tmp/singularity.sock",
 };
 
 const DEFAULT_SOURCES = `# Remote blocklist URLs — one per line (# comments ignored).
@@ -80,6 +82,9 @@ export function loadConfig(configPath?: string): Config {
   ) {
     cfg.blockMode = env.SINGULARITY_BLOCK_MODE;
   }
+  if (env.SINGULARITY_STATS_SOCKET !== undefined) {
+    cfg.statsSocket = env.SINGULARITY_STATS_SOCKET;
+  }
 
   cfg.listsDir = resolve(cfg.listsDir);
   return cfg;
@@ -97,6 +102,10 @@ export function ensureListsScaffold(listsDir: string): void {
     ["sources.txt", DEFAULT_SOURCES],
     ["allowlist.txt", "# Domains (and subdomains) never blocked — one per line.\n"],
     ["blocklist.txt", "# Extra manual domains to block — one per line.\n"],
+    [
+      "rewrites.txt",
+      "# Local DNS rewrites — exact or wildcard (*.domain), one per line:\n# pi.home 192.168.1.31\n# *.lab.home 192.168.1.31\n",
+    ],
   ];
 
   for (const [name, content] of files) {

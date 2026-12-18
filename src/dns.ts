@@ -5,9 +5,19 @@ import { BlocklistEngine, normalizeDomain } from "./lists.ts";
 export interface ServerStats {
   total: number;
   blocked: number;
+  cnameBlocked: number;
+  rewritten: number;
   cached: number;
   upstream: number;
   errors: number;
+}
+
+export interface StatsSnapshot extends ServerStats {
+  uptimeSec: number;
+  cacheSize: number;
+  rules: { blocked: number; allowed: number; rewrites: number };
+  topBlocked: [string, number][];
+  topClients: [string, number][];
 }
 
 export interface DnsServerHandle {
@@ -16,6 +26,7 @@ export interface DnsServerHandle {
   stats: ServerStats;
   matcher: BlocklistEngine;
   cache: DnsCache;
+  getSnapshot: () => StatsSnapshot;
   stop: () => void;
 }
 
@@ -23,6 +34,10 @@ export class DnsCache {
   private readonly store = new Map<string, { wire: Uint8Array; expiresAt: number }>();
 
   constructor(private readonly maxEntries = 10000) {}
+
+  public get size(): number {
+    return this.store.size;
+  }
 
   public get(key: string, txId: number): Uint8Array | null {
     if (this.maxEntries <= 0) return null;
@@ -188,14 +203,48 @@ function minTtl(packet: Packet, fallback: number): number {
   return ttls.length > 0 ? Math.min(...ttls) : fallback;
 }
 
+function buildRewriteReply(
+  query: Packet,
+  ips: string[],
+  ttl: number,
+): Uint8Array {
+  const q = query.questions?.[0];
+  if (!q) return encodeReply(query, 0);
+  const answers: Answer[] = [];
+  for (const ip of ips) {
+    const isV6 = ip.includes(":");
+    if (q.type === "A" && !isV6) {
+      answers.push({ type: "A", class: "IN", name: q.name, ttl, data: ip });
+    } else if (q.type === "AAAA" && isV6) {
+      answers.push({ type: "AAAA", class: "IN", name: q.name, ttl, data: ip });
+    }
+  }
+  return encodeReply(query, 0, answers);
+}
+
+function bumpCounter(map: Map<string, number>, key: string, maxKeys = 2000): void {
+  const cur = map.get(key);
+  if (cur !== undefined) map.set(key, cur + 1);
+  else if (map.size < maxKeys) map.set(key, 1);
+}
+
+function topEntries(map: Map<string, number>, limit = 10): [string, number][] {
+  return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit);
+}
+
 export async function createDnsServer(
   config: Config,
   matcher: BlocklistEngine,
 ): Promise<DnsServerHandle> {
+  const startedAt = Date.now();
   const cache = new DnsCache(config.cacheMaxEntries);
+  const topBlocked = new Map<string, number>();
+  const topClients = new Map<string, number>();
   const stats: ServerStats = {
     total: 0,
     blocked: 0,
+    cnameBlocked: 0,
+    rewritten: 0,
     cached: 0,
     upstream: 0,
     errors: 0,
@@ -217,17 +266,31 @@ export async function createDnsServer(
     if (!q) return encodeReply(query, 1);
 
     stats.total++;
+    bumpCounter(topClients, client);
     const domain = normalizeDomain(q.name);
-    const match = matcher.check(domain);
 
+    // 1. Local DNS rewrites (exact or wildcard *.domain)
+    const rewriteIps = matcher.resolveRewrite(domain);
+    if (rewriteIps) {
+      stats.rewritten++;
+      if (config.logLevel === "all") {
+        log.debug("rewrite", { client, type: q.type, domain, ips: rewriteIps });
+      }
+      return buildRewriteReply(query, rewriteIps, config.blockTtl);
+    }
+
+    // 2. Blocklist / allowlist
+    const match = matcher.check(domain);
     if (match.blocked) {
       stats.blocked++;
+      bumpCounter(topBlocked, domain);
       if (config.logLevel !== "quiet") {
         log.info("blocked", { client, type: q.type, domain, rule: match.matched });
       }
       return buildBlockedReply(query, config);
     }
 
+    // 3. Cache
     const cacheKey = `${domain}:${q.type}:${q.class ?? "IN"}`;
     const hit = cache.get(cacheKey, query.id ?? 0);
     if (hit) {
@@ -238,19 +301,48 @@ export async function createDnsServer(
       return hit;
     }
 
+    // 4. Upstream + CNAME cloaking check
     try {
       const reply = await forwardQuery(raw, config.upstreams, config.upstreamTimeoutMs);
+      let decoded: Packet | null = null;
+      try {
+        decoded = dnsPacket.decode(Buffer.from(reply));
+      } catch {}
+
+      if (decoded && match.reason !== "allowlist") {
+        for (const ans of decoded.answers ?? []) {
+          if (ans.type === "CNAME" && typeof ans.data === "string") {
+            const cnameTarget = normalizeDomain(ans.data);
+            const cnameMatch = matcher.check(cnameTarget);
+            if (cnameMatch.blocked) {
+              stats.blocked++;
+              stats.cnameBlocked++;
+              bumpCounter(topBlocked, domain);
+              if (config.logLevel !== "quiet") {
+                log.info("blocked (cname)", {
+                  client,
+                  type: q.type,
+                  domain,
+                  cname: cnameTarget,
+                  rule: cnameMatch.matched,
+                });
+              }
+              return buildBlockedReply(query, config);
+            }
+          }
+        }
+      }
+
       stats.upstream++;
       if (config.logLevel === "all") {
         log.debug("allowed", { client, type: q.type, domain });
       }
-      try {
-        const decoded = dnsPacket.decode(Buffer.from(reply));
+      if (decoded) {
         const rcode = (decoded.flags ?? 0) & 0x0f;
         if (rcode === 0 || rcode === 3) {
           cache.set(cacheKey, reply, minTtl(decoded, rcode === 3 ? 30 : 60));
         }
-      } catch {}
+      }
       return reply;
     } catch (err) {
       stats.errors++;
@@ -316,6 +408,16 @@ export async function createDnsServer(
     stats,
     matcher,
     cache,
+    getSnapshot() {
+      return {
+        ...stats,
+        uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+        cacheSize: cache.size,
+        rules: matcher.counts,
+        topBlocked: topEntries(topBlocked),
+        topClients: topEntries(topClients),
+      };
+    },
     stop() {
       udpSocket.close();
       tcpServer.stop(true);
