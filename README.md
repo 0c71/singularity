@@ -48,7 +48,7 @@ docker compose up -d --build
 
 ```
 14:02:01 INF no remote lists found, downloading from sources.txt
-14:02:02 INF list downloaded kb=4812 url=https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/pro.txt
+14:02:02 INF list downloaded kb=4812 url=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt
 14:02:02 INF lists loaded blocked=248912 allowed=0 files=3 ms=142
 14:02:02 INF 🕳️ singularity listening addr=0.0.0.0:53 mode=zero upstreams=[https://1.1.1.1/dns-query https://9.9.9.9/dns-query]
 14:02:04 INF blocked client=192.168.1.42 type=A domain=ads.doubleclick.net rule=doubleclick.net

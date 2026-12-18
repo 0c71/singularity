@@ -3,7 +3,7 @@
 # Supported formats: plain domains, hosts (0.0.0.0 domain), AdBlock DNS (||domain^).
 
 # HaGeZi Multi PRO — high coverage, very low false positives (recommended default)
-https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/pro.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt
 
 # Other popular curated lists (uncomment to enable):
 # OISD Big (set-and-forget home router list):

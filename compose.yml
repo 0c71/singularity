@@ -1,14 +1,15 @@
+name: singularity
 services:
   singularity:
     build: .
     container_name: singularity
+    init: true
     restart: unless-stopped
     ports:
-      - "53:53/udp"
-      - "53:53/tcp"
+      - "${SINGULARITY_BIND_IP:-0.0.0.0}:53:53/udp"
+      - "${SINGULARITY_BIND_IP:-0.0.0.0}:53:53/tcp"
     volumes:
-      - ./config.json:/app/config.json:ro
-      - ./lists:/app/lists
+      - lists:/app/lists
     environment:
       TZ: UTC
     logging:
@@ -16,3 +17,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  lists:

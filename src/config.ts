@@ -35,7 +35,7 @@ const DEFAULT_SOURCES = `# Remote blocklist URLs — one per line (# comments ig
 # Auto-synced every 24h or via \`singularity update\`.
 
 # HaGeZi Multi PRO — high coverage, very low false positives
-https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/pro.txt
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt
 
 # Other popular archives (uncomment to enable):
 # https://big.oisd.nl/domainswild2
